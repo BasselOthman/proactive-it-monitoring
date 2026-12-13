@@ -1,0 +1,111 @@
+{
+  "name": "Proactive IT Monitoring - Notification Health",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "wf3-error-trigger",
+      "name": "Workflow Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [220, 200]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "wf3-schedule-health",
+      "name": "Periodic Health Poll (5m)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst wfName = (e.workflow && e.workflow.name) ? e.workflow.name : 'unknown_workflow';\nconst rawMsg = (e.execution && e.execution.error && e.execution.error.message) ? e.execution.error.message : 'Workflow execution failed';\nconst cleanMsg = String(rawMsg).replace(/(password|passwd|secret|token|authorization)\\s*[:=]\\s*\\S+/gi, '$1=***REDACTED***').slice(0, 1000);\nreturn [{\n  json: {\n    source: 'n8n_workflow_3',\n    status: 'failed',\n    error_message: `[${wfName}] ${cleanMsg}`,\n    details: { workflow: wfName, execution_id: e.execution ? e.execution.id : null }\n  }\n}];"
+      },
+      "id": "wf3-format-err",
+      "name": "Format Workflow Error (No Loop)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/health' }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "wf3-check-portal-health",
+      "name": "Check Portal Notification Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 420],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const h = $input.first().json;\nconst counts = h.outbox_counts || {};\nconst dead = Number(counts.dead_letter || 0);\nconst failed = Number(counts.failed || 0);\nconst dbOk = h.db_ok === true;\nif (!dbOk || dead > 0 || failed > 0) {\n  return [{\n    json: {\n      source: 'n8n_workflow_3',\n      status: (!dbOk || dead > 0) ? 'failed' : 'degraded',\n      error_message: `Notification pipeline check: db_ok=${dbOk}, failed=${failed}, dead_letter=${dead}`,\n      details: counts\n    }\n  }];\n}\nreturn [];"
+      },
+      "id": "wf3-eval-health",
+      "name": "Detect Delivery Backlog or Failures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/health' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf3-record-health",
+      "name": "Record Visible Health Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [[{ "node": "Format Workflow Error (No Loop)", "type": "main", "index": 0 }]]
+    },
+    "Format Workflow Error (No Loop)": {
+      "main": [[{ "node": "Record Visible Health Event", "type": "main", "index": 0 }]]
+    },
+    "Periodic Health Poll (5m)": {
+      "main": [[{ "node": "Check Portal Notification Health", "type": "main", "index": 0 }]]
+    },
+    "Check Portal Notification Health": {
+      "main": [[{ "node": "Detect Delivery Backlog or Failures", "type": "main", "index": 0 }], []]
+    },
+    "Detect Delivery Backlog or Failures": {
+      "main": [[{ "node": "Record Visible Health Event", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

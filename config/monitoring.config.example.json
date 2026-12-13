@@ -1,0 +1,120 @@
+{
+  "Environment": {
+    "CompanyName": "Proactive IT",
+    "Domain": "corp.example.com",
+    "DomainController": "DC-01.corp.example.com",
+    "DomainControllerIP": "10.0.0.5",
+    "MonitoringServer": "MON-SERVER",
+    "MonitoringServerIP": "10.0.0.10"
+  },
+  "Database": {
+    "Enabled": false,
+    "PsqlPath": "C:\\Program Files\\PostgreSQL\\16\\bin\\psql.exe",
+    "Host": "127.0.0.1",
+    "Port": 5432,
+    "DatabaseName": "proactive_monitor",
+    "Username": "itmonitor_app",
+    "PasswordEnvVar": "PROACTIVE_MON_PGPASSWORD",
+    "PasswordFile": "C:\\ProactiveMonitor\\secrets\\pgpass_itmonitor.xml",
+    "ConnectTimeoutSeconds": 5,
+    "StatementTimeoutMs": 15000,
+    "MaxRetries": 2
+  },
+  "N8n": {
+    "Enabled": false,
+    "Mode": "test",
+    "WebhookUrl": "http://YOUR_N8N_HOST:5678/webhook/monitor-critical-alert",
+    "CriticalWebhookUrl": "http://YOUR_N8N_HOST:5678/webhook/monitor-critical-alert",
+    "RecoveryWebhookUrl": "http://YOUR_N8N_HOST:5678/webhook/monitor-recovery-alert",
+    "WebhookSecretEnvVar": "PROACTIVE_MON_N8N_WEBHOOK_SECRET",
+    "WebhookSecretFile": "C:\\ProactiveMonitor\\secrets\\n8n_webhook_secret.dpapi",
+    "PortalUrl": "http://10.0.0.10:8080/",
+    "CompanionAppHealthUrl": "",
+    "TimeoutSeconds": 10,
+    "DeduplicationEnabled": true,
+    "MaxRetries": 5,
+    "ConfirmOfflineCycles": 2,
+    "ConfirmDbFailureCycles": 2,
+    "ConfirmServiceStoppedCycles": 2,
+    "ConfirmEngineFailureCycles": 2,
+    "CriticalStaleMinutes": 15,
+    "Categories": {
+      "ServerUnavailable": true,
+      "DcUnavailable": true,
+      "MonitoringDbUnavailable": true,
+      "CompanionAppDbUnavailable": true,
+      "MonitoringEngineDown": true,
+      "SecurityIncident": true,
+      "RemediationFailed": true,
+      "ServerPerformance": true,
+      "ServerServiceStopped": true,
+      "ServerDiskSustained": true
+    }
+  },
+  "Schedule": {
+    "ShiftStartLocal": "08:00",
+    "ShiftEndLocal": "17:00",
+    "ShiftDays": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"],
+    "OpenWorkstationOfflineIncidents": false
+  },
+  "Execution": {
+    "DryRun": true,
+    "ThrottleLimit": 10,
+    "PingTimeoutMs": 1000,
+    "WinRMOpenTimeoutMs": 5000,
+    "WinRMOperationTimeoutMs": 10000,
+    "LogDirectory": "C:\\ProactiveMonitor\\logs",
+    "LogRetentionDays": 14
+  },
+  "Thresholds": {
+    "CpuWarnPercent": 90,
+    "RamWarnPercent": 90,
+    "DiskWarnPercent": 85,
+    "DiskCritPercent": 92,
+    "SpoolerStuckMinutes": 3,
+    "AlertRenotifyMinutes": 60,
+    "ServerCpuCritPercent": 90,
+    "ServerRamCritPercent": 90,
+    "ServerPerfSustainedMinutes": 30,
+    "ServerPerfRecoveryPercent": 85,
+    "ServerPerfRecoveryMinutes": 10,
+    "ServerDiskSustainedCritPercent": 95,
+    "SustainedMaxGapMinutes": 12,
+    "MinConsecutiveSamples": 2
+  },
+  "AutoRemediation": {
+    "Enabled": false,
+    "CooldownMinutes": 30,
+    "AllowedWorkstationServices": ["Spooler"],
+    "AllowedServerServices": [],
+    "NeverTouchServices": ["postgresql-x64-16", "NTDS", "DNS", "ADWS", "Netlogon"]
+  },
+  "SecurityMonitoring": {
+    "EnableLockoutCheck": false,
+    "LookbackMinutes": 10,
+    "CriticalLockoutBurstCount": 3
+  },
+  "PredictiveChecks": {
+    "Enabled": true,
+    "LookbackMinutes": 15,
+    "MaxEventsPerHost": 25,
+    "IncludeCrashEvents": true
+  },
+  "LocalServerChecks": {
+    "WatchServices": ["postgresql-x64-16", "WinRM", "Spooler"]
+  },
+  "PilotTargets": [
+    {
+      "ComputerName": "MON-SERVER",
+      "DeviceType": "server",
+      "Department": "IT",
+      "ShiftAware": false
+    },
+    {
+      "ComputerName": "WORKSTATION-01",
+      "DeviceType": "workstation",
+      "Department": "IT",
+      "ShiftAware": true
+    }
+  ]
+}

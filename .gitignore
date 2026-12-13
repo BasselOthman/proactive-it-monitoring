@@ -1,0 +1,32 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local runtime configs & secrets (never commit live configs or credentials)
+config/monitoring.config.json
+portal/portal_config.json
+secrets/
+portal/secrets/
+n8n/n8n.env
+*.dpapi
+*.xml
+*.env
+
+# Logs, caches, and backups
+logs/
+portal/logs/
+backups/
+*.log
+predictive_seen_events.json
+db_health_state.json
+watchdog_health_state.json
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

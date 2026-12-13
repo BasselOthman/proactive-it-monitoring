@@ -1,0 +1,292 @@
+{
+  "name": "Proactive IT Monitoring - Recovery Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "monitor-recovery-alert",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "wf2-webhook-trigger",
+      "name": "Recovery Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 220],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_WEBHOOK_SECRET_AUTH",
+          "name": "Monitor Webhook Secret Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "wf2-schedule-poll",
+      "name": "Poll Recovery Outbox (2m)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 460]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/pending?kind=recovery_alert&limit=20&worker_id=n8n_wf2_poll' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf2-fetch-pending",
+      "name": "Fetch Pending Recovery Alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 460],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst items = Array.isArray(res.items) ? res.items : [];\nconst mode = res.mode || 'test';\nconst portalUrl = res.portal_url || 'http://10.0.0.10:8080/';\nreturn items.map(item => ({\n  json: {\n    ...(item.payload || {}),\n    outbox_id: item.id,\n    mode: (item.payload && item.payload.mode) || mode,\n    portal_url: (item.payload && item.payload.portal_url) || portalUrl\n  }\n}));"
+      },
+      "id": "wf2-split-polled",
+      "name": "Expand Polled Recoveries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 460]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst p = raw.body || raw;\nif (p.outbox_id && Number(p.outbox_id) > 0) {\n  return [{ json: { ...p, _needs_claim: true } }];\n}\nif (p.fallback_direct === true) {\n  return [{ json: { ...p, _needs_claim: false } }];\n}\nreturn [];"
+      },
+      "id": "wf2-prep-webhook",
+      "name": "Prepare Recovery Webhook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ Boolean($json._needs_claim) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "wf2-if-needs-claim",
+      "name": "Needs Outbox Claim?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/claim?worker_id=n8n_wf2_webhook' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf2-claim-outbox",
+      "name": "Claim Recovery Outbox Item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 140],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nif (!res.claimed || !res.item) {\n  return [];\n}\nconst item = res.item;\nreturn [{\n  json: {\n    ...(item.payload || {}),\n    outbox_id: item.id,\n    mode: (item.payload && item.payload.mode) || res.mode || 'test',\n    portal_url: (item.payload && item.payload.portal_url) || res.portal_url || 'http://10.0.0.10:8080/'\n  }\n}];"
+      },
+      "id": "wf2-extract-claimed",
+      "name": "Extract Claimed Recovery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 140]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const d = item.json;\n  if (d.event_kind !== 'recovery_alert' || d.is_alert_delivered !== true || !d.computer_name || !d.incident_fingerprint) {\n    continue;\n  }\n  const isTest = String(d.mode || 'test').toLowerCase() === 'test';\n  const title = d.incident_title || d.category || 'Incident Restored';\n  const subject = d.subject || `${isTest ? '[TEST] ' : ''}[RECOVERED] ${d.computer_name} - ${title}`;\n  const lines = [\n    'Proactive IT Monitoring - Recovery Notification',\n    '',\n    `Incident: ${title}`,\n    '',\n    `Server / Device: ${d.computer_name}`,\n    d.ip_address ? `IP: ${d.ip_address}` : null,\n    d.metric_name ? `Metric: ${d.metric_name}` : null,\n    (d.original_metric_value !== undefined && d.original_metric_value !== null) ? `Original Metric: ${d.original_metric_value}` : null,\n    (d.recovered_metric_value !== undefined && d.recovered_metric_value !== null) ? `Recovered Metric: ${d.recovered_metric_value}` : null,\n    `Originally Detected At: ${d.detected_at || 'Unknown'}`,\n    `Recovered At: ${d.recovered_at || new Date().toISOString()}`,\n    (d.total_duration_minutes !== undefined && d.total_duration_minutes !== null) ? `Total Duration: ${d.total_duration_minutes} minutes` : null,\n    `Current Status: ${d.status || 'Recovered'}`,\n    '',\n    `Monitoring Incident Reference: ${d.incident_id || d.incident_fingerprint}`,\n    '',\n    'Portal:',\n    d.portal_url || 'http://10.0.0.10:8080/'\n  ].filter(v => v !== null);\n\n  out.push({\n    json: {\n      outbox_id: d.outbox_id || 0,\n      incident_fingerprint: d.incident_fingerprint,\n      email_subject: subject,\n      email_body: lines.join('\\n')\n    }\n  });\n}\nreturn out;"
+      },
+      "id": "wf2-validate-format",
+      "name": "Validate & Format Recovery Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 320]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.PROACTIVE_MON_SMTP_FROM || 'alerts@example.com' }}",
+        "toEmail": "={{ $env.PROACTIVE_MON_ALERT_RECIPIENTS }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.email_body }}",
+        "options": {}
+      },
+      "id": "wf2-send-email",
+      "name": "Send Recovery Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 320],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "PROACTIVE_SMTP_CREDENTIAL",
+          "name": "Proactive IT Monitoring SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ Number($json.outbox_id || 0) }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "wf2-if-outbox-sent",
+      "name": "Has Outbox ID (Sent)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1820, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { status: 'sent', worker_id: 'n8n_wf2' } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf2-ack-sent",
+      "name": "Ack Recovery Sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2060, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst rawErr = String(d.error && d.error.message ? d.error.message : (d.message || 'SMTP recovery email failed'));\nconst cleanErr = rawErr.replace(/(password|passwd|secret|token|authorization)\\s*[:=]\\s*\\S+/gi, '$1=***REDACTED***');\nreturn [{ json: { outbox_id: Number(d.outbox_id || 0), error_message: cleanErr.slice(0, 1000) } }];"
+      },
+      "id": "wf2-sanitize-err",
+      "name": "Sanitize Recovery Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1820, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { status: 'failed', error_message: $json.error_message, worker_id: 'n8n_wf2' } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf2-ack-failed",
+      "name": "Ack Recovery Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2060, 440],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Recovery Alert Webhook": {
+      "main": [[{ "node": "Prepare Recovery Webhook", "type": "main", "index": 0 }]]
+    },
+    "Poll Recovery Outbox (2m)": {
+      "main": [[{ "node": "Fetch Pending Recovery Alerts", "type": "main", "index": 0 }]]
+    },
+    "Fetch Pending Recovery Alerts": {
+      "main": [[{ "node": "Expand Polled Recoveries", "type": "main", "index": 0 }]]
+    },
+    "Expand Polled Recoveries": {
+      "main": [[{ "node": "Validate & Format Recovery Email", "type": "main", "index": 0 }]]
+    },
+    "Prepare Recovery Webhook": {
+      "main": [[{ "node": "Needs Outbox Claim?", "type": "main", "index": 0 }]]
+    },
+    "Needs Outbox Claim?": {
+      "main": [
+        [{ "node": "Claim Recovery Outbox Item", "type": "main", "index": 0 }],
+        [{ "node": "Validate & Format Recovery Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Claim Recovery Outbox Item": {
+      "main": [[{ "node": "Extract Claimed Recovery", "type": "main", "index": 0 }]]
+    },
+    "Extract Claimed Recovery": {
+      "main": [[{ "node": "Validate & Format Recovery Email", "type": "main", "index": 0 }]]
+    },
+    "Validate & Format Recovery Email": {
+      "main": [[{ "node": "Send Recovery Email", "type": "main", "index": 0 }]]
+    },
+    "Send Recovery Email": {
+      "main": [
+        [{ "node": "Has Outbox ID (Sent)?", "type": "main", "index": 0 }],
+        [{ "node": "Sanitize Recovery Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has Outbox ID (Sent)?": {
+      "main": [[{ "node": "Ack Recovery Sent", "type": "main", "index": 0 }], []]
+    },
+    "Sanitize Recovery Error": {
+      "main": [[{ "node": "Ack Recovery Failed", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "Proactive IT Monitoring - Notification Health"
+  }
+}

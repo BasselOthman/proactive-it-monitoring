@@ -1,0 +1,55 @@
+{
+  "Environment": {
+    "CompanyName": "Proactive IT",
+    "Domain": "CORP",
+    "DomainFQDN": "corp.example.com",
+    "Host": "0.0.0.0",
+    "Port": 8080
+  },
+  "Database": {
+    "Host": "127.0.0.1",
+    "Port": 5432,
+    "DatabaseName": "proactive_monitor",
+    "Username": "itmonitor_portal",
+    "PasswordEnvVar": "PROACTIVE_MON_PORTAL_PGPASSWORD",
+    "PasswordDpapiFile": "C:\\ProactiveMonitor\\portal\\secrets\\pgpass_portal.dpapi",
+    "ConnectTimeoutSeconds": 5,
+    "StatementTimeoutMs": 10000
+  },
+  "Auth": {
+    "RequireAuth": true,
+    "RequirePolicyAdminAuth": true,
+    "AllowedAdGroups": [
+      "GRP_ITMonitor_Users",
+      "Domain Admins"
+    ],
+    "AllowedUsers": [],
+    "PolicyAdminGroups": [
+      "Domain Admins"
+    ],
+    "PolicyAdminUsers": [],
+    "DeniedUsers": [
+      "svc_itmonitor",
+      "guest"
+    ],
+    "SessionSecretEnvVar": "PROACTIVE_MON_PORTAL_SESSION_SECRET",
+    "SessionSecretDpapiFile": "C:\\ProactiveMonitor\\portal\\secrets\\session_key.dpapi",
+    "SessionTtlMinutes": 480,
+    "CookieName": "proactive_mon_session",
+    "CookieSecure": false,
+    "MaxFailedLogins": 5,
+    "LockoutWindowSeconds": 300
+  },
+  "Monitoring": {
+    "StaleThresholdMinutes": 10
+  },
+  "Notifications": {
+    "Enabled": false,
+    "Mode": "test",
+    "ApiTokenEnvVar": "PROACTIVE_MON_N8N_API_TOKEN",
+    "ApiTokenDpapiFile": "C:\\ProactiveMonitor\\portal\\secrets\\n8n_api_token.dpapi",
+    "ClaimTimeoutMinutes": 5,
+    "MaxRetries": 5,
+    "PortalUrl": "http://10.0.0.10:8080/"
+  }
+}

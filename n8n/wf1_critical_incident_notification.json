@@ -1,0 +1,341 @@
+{
+  "name": "Proactive IT Monitoring - Critical Incident Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "monitor-critical-alert",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "wf1-webhook-trigger",
+      "name": "Critical Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 220],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_WEBHOOK_SECRET_AUTH",
+          "name": "Monitor Webhook Secret Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "wf1-schedule-poll",
+      "name": "Poll Outbox Schedule (2m)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 460]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/pending?kind=critical_alert&limit=20&worker_id=n8n_wf1_poll' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf1-fetch-pending",
+      "name": "Fetch Pending Critical Alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 460],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst items = Array.isArray(res.items) ? res.items : [];\nconst mode = res.mode || 'test';\nconst portalUrl = res.portal_url || 'http://10.0.0.10:8080/';\nreturn items.map(item => ({\n  json: {\n    ...(item.payload || {}),\n    outbox_id: item.id,\n    mode: (item.payload && item.payload.mode) || mode,\n    portal_url: (item.payload && item.payload.portal_url) || portalUrl,\n    _already_claimed: true\n  }\n}));"
+      },
+      "id": "wf1-split-polled",
+      "name": "Expand Polled Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 460]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst p = raw.body || raw;\nif (p.outbox_id && Number(p.outbox_id) > 0) {\n  return [{ json: { ...p, _needs_claim: true } }];\n}\nif (p.fallback_direct === true) {\n  return [{ json: { ...p, _needs_claim: false, _already_claimed: true } }];\n}\nreturn [];"
+      },
+      "id": "wf1-prep-webhook",
+      "name": "Prepare Webhook Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ Boolean($json._needs_claim) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "wf1-if-needs-claim",
+      "name": "Needs Outbox Claim?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/claim?worker_id=n8n_wf1_webhook' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf1-claim-outbox",
+      "name": "Claim Outbox Item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 140],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nif (!res.claimed || !res.item) {\n  return [];\n}\nconst item = res.item;\nreturn [{\n  json: {\n    ...(item.payload || {}),\n    outbox_id: item.id,\n    mode: (item.payload && item.payload.mode) || res.mode || 'test',\n    portal_url: (item.payload && item.payload.portal_url) || res.portal_url || 'http://10.0.0.10:8080/',\n    _already_claimed: true\n  }\n}];"
+      },
+      "id": "wf1-extract-claimed",
+      "name": "Extract Claimed Item",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 140]
+    },
+    {
+      "parameters": {
+        "jsCode": "const allowedCategories = new Set([\n  'server_unavailable', 'dc_unavailable', 'monitoring_db_unavailable',\n  'companion_app_db_unavailable', 'monitoring_engine_down', 'security_incident',\n  'remediation_failed', 'server_cpu_sustained', 'server_ram_sustained',\n  'server_service_stopped', 'server_disk_sustained', 'server_predictive_critical'\n]);\nconst excludedDeviceTypes = new Set(['workstation', 'laptop']);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const d = item.json;\n  const cat = String(d.category || '').toLowerCase().trim();\n  const devType = String(d.device_type || '').toLowerCase().trim();\n  const sev = String(d.severity || '').toLowerCase().trim();\n  const fp = String(d.incident_fingerprint || '').trim();\n  const comp = String(d.computer_name || '').trim();\n\n  if (!fp || !comp || !cat || sev !== 'critical' || !allowedCategories.has(cat)) {\n    continue;\n  }\n  if (excludedDeviceTypes.has(devType) && cat !== 'remediation_failed') {\n    continue;\n  }\n\n  const isTest = String(d.mode || 'test').toLowerCase() === 'test';\n  const title = d.incident_title || cat;\n  const subject = d.subject || `${isTest ? '[TEST] ' : ''}[CRITICAL] ${comp} - ${title}`;\n  const lines = [\n    'Proactive IT Monitoring - Critical Alert',\n    '',\n    `Incident: ${title}`,\n    '',\n    `Server: ${comp}`,\n    d.ip_address ? `IP: ${d.ip_address}` : null,\n    d.metric_name ? `Metric: ${d.metric_name}` : null,\n    (d.current_value !== undefined && d.current_value !== null) ? `Current Value: ${d.current_value}${typeof d.current_value === 'number' && /cpu|ram|disk/i.test(String(d.metric_name || '')) ? '%' : ''}` : null,\n    (d.threshold_value !== undefined && d.threshold_value !== null) ? `Threshold: ${d.threshold_value}${typeof d.threshold_value === 'number' && /cpu|ram|disk/i.test(String(d.metric_name || '')) ? '%' : ''}` : null,\n    (d.duration_minutes !== undefined && d.duration_minutes !== null) ? `Duration: ${d.duration_minutes} minutes` : null,\n    `Detected At: ${d.detected_at || new Date().toISOString()}`,\n    `Status: ${d.status || 'Active'}`,\n    '',\n    'Description:',\n    d.description || 'A verified critical incident requires IT attention.',\n    '',\n    'Required Action:',\n    d.required_action || 'IT investigation is required.',\n    '',\n    `Monitoring Incident Reference: ${d.incident_id || d.incident_fingerprint}`,\n    '',\n    'Portal:',\n    d.portal_url || 'http://10.0.0.10:8080/'\n  ].filter(v => v !== null);\n\n  out.push({\n    json: {\n      outbox_id: d.outbox_id || 0,\n      incident_fingerprint: fp,\n      category: cat,\n      email_subject: subject,\n      email_body: lines.join('\\n')\n    }\n  });\n}\nreturn out;"
+      },
+      "id": "wf1-validate-format",
+      "name": "Validate & Format Critical Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 320]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.PROACTIVE_MON_SMTP_FROM || 'alerts@example.com' }}",
+        "toEmail": "={{ $env.PROACTIVE_MON_ALERT_RECIPIENTS }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.email_body }}",
+        "options": {}
+      },
+      "id": "wf1-send-email",
+      "name": "Send Critical Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1580, 320],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "PROACTIVE_SMTP_CREDENTIAL",
+          "name": "Proactive IT Monitoring SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ Number($json.outbox_id || 0) }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "wf1-if-outbox-sent",
+      "name": "Has Outbox ID (Sent)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1820, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { status: 'sent', worker_id: 'n8n_wf1' } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf1-ack-sent",
+      "name": "Ack Outbox Sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2060, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst rawErr = String(d.error && d.error.message ? d.error.message : (d.message || 'SMTP delivery failed'));\nconst cleanErr = rawErr.replace(/(password|passwd|secret|token|authorization)\\s*[:=]\\s*\\S+/gi, '$1=***REDACTED***');\nreturn [{\n  json: {\n    outbox_id: Number(d.outbox_id || 0),\n    error_message: cleanErr.slice(0, 1000),\n    incident_fingerprint: d.incident_fingerprint || null,\n    category: d.category || null\n  }\n}];"
+      },
+      "id": "wf1-sanitize-err",
+      "name": "Sanitize SMTP Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1820, 440]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ Number($json.outbox_id || 0) }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "wf1-if-outbox-err",
+      "name": "Has Outbox ID (Failed)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2040, 440]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/outbox/' + $json.outbox_id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { status: 'failed', error_message: $json.error_message, worker_id: 'n8n_wf1' } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf1-ack-failed",
+      "name": "Ack Outbox Failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2280, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.PROACTIVE_MON_PORTAL_URL || 'http://10.0.0.10:8080').replace(/\\/$/, '') + '/api/notifications/health' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { source: 'n8n_workflow_1', status: 'failed', outbox_id: $json.outbox_id > 0 ? $json.outbox_id : null, error_message: $json.error_message, details: { category: $json.category, fingerprint: $json.incident_fingerprint } } }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf1-record-health",
+      "name": "Record SMTP Failure Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2280, 560],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PROACTIVE_NOTIFY_API_AUTH",
+          "name": "Portal Notify API Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Critical Alert Webhook": {
+      "main": [[{ "node": "Prepare Webhook Event", "type": "main", "index": 0 }]]
+    },
+    "Poll Outbox Schedule (2m)": {
+      "main": [[{ "node": "Fetch Pending Critical Alerts", "type": "main", "index": 0 }]]
+    },
+    "Fetch Pending Critical Alerts": {
+      "main": [[{ "node": "Expand Polled Items", "type": "main", "index": 0 }]]
+    },
+    "Expand Polled Items": {
+      "main": [[{ "node": "Validate & Format Critical Email", "type": "main", "index": 0 }]]
+    },
+    "Prepare Webhook Event": {
+      "main": [[{ "node": "Needs Outbox Claim?", "type": "main", "index": 0 }]]
+    },
+    "Needs Outbox Claim?": {
+      "main": [
+        [{ "node": "Claim Outbox Item", "type": "main", "index": 0 }],
+        [{ "node": "Validate & Format Critical Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Claim Outbox Item": {
+      "main": [[{ "node": "Extract Claimed Item", "type": "main", "index": 0 }]]
+    },
+    "Extract Claimed Item": {
+      "main": [[{ "node": "Validate & Format Critical Email", "type": "main", "index": 0 }]]
+    },
+    "Validate & Format Critical Email": {
+      "main": [[{ "node": "Send Critical Email", "type": "main", "index": 0 }]]
+    },
+    "Send Critical Email": {
+      "main": [
+        [{ "node": "Has Outbox ID (Sent)?", "type": "main", "index": 0 }],
+        [{ "node": "Sanitize SMTP Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has Outbox ID (Sent)?": {
+      "main": [[{ "node": "Ack Outbox Sent", "type": "main", "index": 0 }], []]
+    },
+    "Sanitize SMTP Error": {
+      "main": [[{ "node": "Has Outbox ID (Failed)?", "type": "main", "index": 0 }]]
+    },
+    "Has Outbox ID (Failed)?": {
+      "main": [
+        [{ "node": "Ack Outbox Failed", "type": "main", "index": 0 }],
+        [{ "node": "Record SMTP Failure Health", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "Proactive IT Monitoring - Notification Health"
+  }
+}

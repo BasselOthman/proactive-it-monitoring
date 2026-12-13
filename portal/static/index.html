@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Proactive IT — Infrastructure Monitoring</title>
+  <link rel="icon" type="image/svg+xml" href="/static/assets/logo.svg">
+  <link rel="stylesheet" href="/static/css/app.css?v=20261210a">
+</head>
+<body>
+  <div id="login-root" class="login-shell hidden" aria-live="polite"></div>
+
+  <div id="app-root" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <img src="/static/assets/logo.svg" alt="Proactive IT" class="brand-logo">
+        <div class="brand-meta">
+          <div class="brand-title">Proactive IT</div>
+          <div class="brand-subtitle">Infrastructure Monitoring</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer hidden" id="sidebar-footer">
+        <div class="sidebar-user">
+          <div class="sidebar-user-info">
+            <span class="sidebar-user-name" id="sidebar-user-name">—</span>
+            <span class="sidebar-user-domain" id="sidebar-user-domain">corp.example.com</span>
+          </div>
+          <button type="button" id="sidebar-logout-btn" class="icon-btn" title="Sign out" aria-label="Sign out"></button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="mobile-menu-btn" class="icon-btn mobile-only" aria-label="Open navigation"></button>
+          <div class="topbar-titles">
+            <nav id="breadcrumbs" class="breadcrumbs hidden" aria-label="Breadcrumb"></nav>
+            <h1 id="page-title" class="page-title">Overview</h1>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="refresh-meta" id="refresh-meta" title="Last portal refresh">
+            <span>Synced</span>
+            <span class="meta-value mono" id="last-sync-time">—</span>
+          </div>
+          <button type="button" id="manual-refresh-btn" class="btn btn-secondary btn-sm" title="Refresh monitoring data" aria-label="Refresh monitoring data">
+            <span class="btn-icon" id="manual-refresh-icon"></span>
+            <span>Refresh</span>
+          </button>
+          <div class="user-menu-wrap hidden" id="user-menu-wrap">
+            <button type="button" id="user-menu-btn" class="btn btn-secondary btn-sm" aria-haspopup="true" aria-expanded="false">
+              <span class="btn-icon" id="user-menu-icon"></span>
+              <span id="topbar-username">—</span>
+            </button>
+            <div id="user-menu-dropdown" class="dropdown-menu hidden" role="menu">
+              <div class="dropdown-header">
+                <div class="dropdown-user" id="dropdown-user-full">—</div>
+                <div class="dropdown-groups" id="dropdown-user-groups">—</div>
+              </div>
+              <div class="dropdown-divider"></div>
+              <button type="button" class="dropdown-item dropdown-item--danger" data-action="logout">Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div id="stale-banner" class="stale-banner hidden" role="alert">
+        <span class="stale-banner-icon" id="stale-banner-icon"></span>
+        <div class="stale-banner-body">
+          <strong id="stale-banner-title">Monitoring data is stale</strong>
+          <span id="stale-banner-detail"></span>
+        </div>
+      </div>
+
+      <main id="main-content" class="main-content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  <div id="toast-root" class="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js?v=20261210a"></script>
+</body>
+</html>
